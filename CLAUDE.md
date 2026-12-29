@@ -23,7 +23,7 @@ There are two parallel pipelines — a read path and a write path — each front
 
 **Read path** (`SimpleJsonReader::create($path)->get()`):
 - `SimpleJsonReader` → `ReaderFactory::createFromFile()` → `SimpleJsonDB` (implements `ReaderInterface`) → `JsonDb` → `Reader/JsonCollectionStreamReader`.
-- `JsonCollectionStreamReader` is the core. It `fread`s the file in 8192-byte chunks and parses character-by-character, tracking `nestingLevel` of `{`/`}` to identify top-level objects within the array, yielding each as it completes. It scans bytes, not characters (structural characters are ASCII, so this is UTF-8 safe even when a chunk splits a multibyte character), and keeps an unparsed buffer tail across chunk boundaries. Never loads the whole file into memory.
+- `JsonCollectionStreamReader` is the core. It `fread`s the file in 64 KB chunks and yields every object that is not inside another object, at any depth of nested lists. A regex takes the complete objects of a chunk in one go; a `strcspn` scanner handles everything else (list brackets, loose values, objects that continue in the next chunk) and keeps its state across chunks, so no byte of a large object is scanned twice by it. It compares bytes, not characters (structural characters are ASCII, so this is UTF-8 safe even when a chunk splits a multibyte character). Never loads the whole file into memory.
 - `SimpleJsonDB::get()` wraps the generator in `LazyCollection::make()`. It **swallows** the underlying "json is invalid" error and returns an empty collection instead of throwing; any other exception is rethrown.
 
 **Write path** (`SimpleJsonWriter::create($path)->push($record)`):

@@ -249,6 +249,81 @@ class SimpleJsonReaderTest extends TestCase
     }
 
     /**
+     * @param list<mixed> $expected
+     */
+    #[DataProvider('listShapes')]
+    public function testReadsEveryObjectOfTheList(string $json, array $expected): void
+    {
+        $this->assertSame($expected, SimpleJsonReader::createFromString($json)->get()->all());
+
+        // The same input with each of its bytes at the start of the second chunk.
+        for ($offset = 1; $offset < strlen($json); $offset++) {
+            $padded = str_repeat(' ', JsonCollectionStreamReader::CHUNK_SIZE - $offset) . $json;
+
+            $this->assertSame(
+                $expected,
+                SimpleJsonReader::createFromString($padded)->get()->all(),
+                "Boundary after byte {$offset}"
+            );
+        }
+    }
+
+    /**
+     * @return array<string, array{string, list<mixed>}>
+     */
+    public static function listShapes(): array
+    {
+        return [
+            'nested lists' => ['[[{"a":1}],[{"a":2}]]', [['a' => 1], ['a' => 2]]],
+            'deeper and uneven lists' => ['[[[{"a":1}],[]],{"a":2},[{"a":3},{"a":4}]]', [['a' => 1], ['a' => 2], ['a' => 3], ['a' => 4]]],
+            'lists inside records' => ['[{"a":[{"b":1},[2]]},{"a":[]}]', [['a' => [['b' => 1], [2]]], ['a' => []]]],
+            'objects mixed with loose values' => ['[1,{"a":1},"x]{\"",null,{"a":2},true]', [['a' => 1], ['a' => 2]]],
+            'escapes at the end of strings' => ['[{"a":"\\\\"},{"a":"}\\""}]', [['a' => '\\'], ['a' => '}"']]],
+            'content after the root list' => ['[[{"a":1}]] [{"a":2}]', [['a' => 1]]],
+            'record that is not valid JSON' => ['[{"a":1},{"a":x},{"a":2}]', [['a' => 1], null, ['a' => 2]]],
+            'truncated file' => ['[{"a":1},{"a":', [['a' => 1]]],
+            'empty lists' => ['[[],[]]', []],
+        ];
+    }
+
+    public function testReadsBackTheListsOfSeveralPushes(): void
+    {
+        $temporaryDirectory = (new TemporaryDirectory(__DIR__ . '/temp'))->empty();
+        $path = $temporaryDirectory->path('pushes.json');
+
+        $writer = SimpleJsonWriter::create($path);
+        $writer->push([['id' => 1], ['id' => 2]]);
+        $writer->push([['id' => 3]]);
+        unset($writer);
+
+        $this->assertSame(
+            [['id' => 1], ['id' => 2], ['id' => 3]],
+            SimpleJsonReader::create($path)->get()->all()
+        );
+
+        $temporaryDirectory->delete();
+    }
+
+    public function testReadsRecordsWhenTheRegexEngineGivesUp(): void
+    {
+        $records = $this->numberedRecords(50);
+        $limit = ini_get('pcre.backtrack_limit');
+        $jit = ini_get('pcre.jit');
+
+        ini_set('pcre.jit', '0');
+        ini_set('pcre.backtrack_limit', '1');
+
+        try {
+            $actual = SimpleJsonReader::createFromString(json_encode($records))->get()->all();
+        } finally {
+            ini_set('pcre.jit', $jit);
+            ini_set('pcre.backtrack_limit', $limit);
+        }
+
+        $this->assertSame($records, $actual);
+    }
+
+    /**
      * @return list<array{id: int, name: string}>
      */
     private function numberedRecords(int $count): array

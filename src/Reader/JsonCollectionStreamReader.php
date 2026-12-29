@@ -4,7 +4,7 @@ namespace DiamondDove\SimpleJson\Reader;
 
 class JsonCollectionStreamReader
 {
-    public const CHUNK_SIZE = 8192;
+    public const CHUNK_SIZE = 65536;
     protected const START_OF_COLLECTION = '[';
     protected const END_OF_COLLECTION = ']';
     protected const START_OF_ITEM = '{';
@@ -12,14 +12,17 @@ class JsonCollectionStreamReader
     protected const STRING_DELIMITER = '"';
     protected const ESCAPE = '\\';
 
+    /**
+     * One complete object right at the current offset, after optional separators.
+     * Strings are skipped as a whole, and nested objects through recursion. The
+     * possessive quantifiers keep it from backtracking on an incomplete object.
+     */
+    private const COMPLETE_ITEM = '/\G[\s,]*+(\{(?:[^{}"]++|"(?:[^"\\\\]++|\\\\.)*+"|(?1))*+\})/s';
+
     /** @var resource */
     private $resource;
 
     protected bool $asArray = false;
-
-    protected string $buffer = '';
-
-    protected int $nestingLevel = 0;
 
     /**
      * Whether we opened the resource ourselves and are therefore responsible
@@ -69,121 +72,112 @@ class JsonCollectionStreamReader
     }
 
     /**
+     * Yields every object that is not inside another object, at any depth of
+     * nested lists: [[{"a":1}],[{"a":2}]] gives two records.
+     *
+     * Bytes are compared, not characters: every structural character is ASCII, and
+     * UTF-8 never uses ASCII bytes inside a multibyte sequence, so a chunk may end
+     * in the middle of a character.
+     *
      * @return \Generator<int, mixed>
      */
     public function get(): \Generator
     {
-        $this->buffer = '';
-        $this->nestingLevel = 0;
-
         rewind($this->resource);
 
-        while (!feof($this->resource)) {
-            $chunk = fread($this->resource, JsonCollectionStreamReader::CHUNK_SIZE);
-
-            // Re-yield instead of using "yield from": the latter keeps the keys of
-            // each parseChunk() generator, so they would restart on every chunk and
-            // collecting the records by key would overwrite earlier ones.
-            foreach ($this->parseChunk($chunk) as $item) {
-                yield $item;
-            }
-        }
-    }
-
-    /**
-     * @return \Generator<int, mixed>
-     */
-    private function parseChunk(string $chunk): \Generator
-    {
-        // Continue from where we left off
-        $this->buffer .= $chunk;
-
-        $start = 0;
-        $keepFrom = 0;
-        $itemInProgress = false;
-
-        // String state is local because every chunk is re-scanned from a clean
-        // boundary (the root bracket or an item's opening brace), never from the
-        // middle of a string — so it can safely start fresh on each call.
+        $buffer = '';
+        $position = 0;
+        $itemStart = 0;
+        $objectDepth = 0;
+        $listDepth = 0;
         $inString = false;
-        $escaped = false;
 
-        // Scan bytes, not characters: a chunk may end in the middle of a multibyte
-        // character, which the mb_* functions would replace with "?". Every
-        // structural character is ASCII, and UTF-8 never uses ASCII bytes inside a
-        // multibyte sequence, so comparing single bytes is safe.
-        $split = str_split($this->buffer);
+        while (!feof($this->resource)) {
+            // Drop what was already read, except for an item still in progress. The
+            // scan resumes at $position, so no byte of a large item is scanned again.
+            $keepFrom = $objectDepth > 0 ? $itemStart : $position;
+            $buffer = substr($buffer, $keepFrom) . fread($this->resource, self::CHUNK_SIZE);
+            $position -= $keepFrom;
+            $itemStart = 0;
+            $length = strlen($buffer);
+            $canMatchItems = true;
 
-        foreach ($split as $position => $char) {
-            // Inside a string literal nothing is structural: braces, brackets and
-            // even escaped quotes are just data. Track escapes so an escaped quote
-            // (\") doesn't prematurely close the string.
-            if ($inString) {
-                if ($escaped) {
-                    $escaped = false;
-                } elseif ($char === self::ESCAPE) {
-                    $escaped = true;
-                } elseif ($char === self::STRING_DELIMITER) {
-                    $inString = false;
+            while ($position < $length) {
+                // Fast path: take all the complete items that follow in one go.
+                if ($canMatchItems && $objectDepth === 0 && !$inString) {
+                    $matched = preg_match_all(self::COMPLETE_ITEM, $buffer, $matches, PREG_PATTERN_ORDER, $position);
+
+                    // PCRE gives up on extreme nesting: scan the rest of this chunk.
+                    $canMatchItems = $matched !== false;
+
+                    if ($matched > 0) {
+                        $position += strlen(implode('', $matches[0]));
+
+                        foreach ($matches[1] as $item) {
+                            yield json_decode($item, $this->asArray);
+                        }
+                    }
                 }
 
-                continue;
-            }
+                // Slow path: anything else, such as lists, loose values and items
+                // that continue in the next chunk. Stops after each complete item.
+                while ($position < $length) {
+                    if ($inString) {
+                        $position += strcspn($buffer, self::STRING_DELIMITER . self::ESCAPE, $position);
 
-            // Opening quote of a string value — suspend structural parsing.
-            if ($char === self::STRING_DELIMITER) {
-                $inString = true;
-                continue;
-            }
+                        if ($position >= $length) {
+                            break;
+                        }
 
-            // Start of the collection
-            if ($this->nestingLevel === 0 && $char === self::START_OF_COLLECTION) {
-                $keepFrom = $position + 1;
-                continue;
-            }
+                        if ($buffer[$position] === self::ESCAPE) {
+                            // The escaped character is in the next chunk.
+                            if ($position + 1 >= $length) {
+                                break 2;
+                            }
 
-            // We reached the end of the collection
-            if ($this->nestingLevel === 0 && $char === self::END_OF_COLLECTION) {
-                break;
-            }
+                            $position += 2;
+                            continue;
+                        }
 
-            // Maybe start of an item, but we need to check if we're not nested
-            if ($char === self::START_OF_ITEM) {
-                // Definitely start of the item
-                if ($this->nestingLevel === 0) {
-                    $start = $position;
-                    $itemInProgress = true;
-                }
+                        $inString = false;
+                        $position++;
+                        continue;
+                    }
 
-                $this->nestingLevel++;
-            } elseif ($char === self::END_OF_ITEM) {
-                // Maybe end of the item?
-                $this->nestingLevel--;
+                    $position += strcspn($buffer, $objectDepth > 0 ? '"{}' : '"{[]', $position);
 
-                // Definitely end of the item
-                if ($this->nestingLevel === 0) {
-                    yield json_decode(
-                        substr($this->buffer, $start, $position - $start + 1),
-                        $this->asArray
-                    );
+                    if ($position >= $length) {
+                        break;
+                    }
 
-                    $keepFrom = $position + 1;
-                    $itemInProgress = false;
+                    $char = $buffer[$position++];
+
+                    if ($char === self::STRING_DELIMITER) {
+                        $inString = true;
+                    } elseif ($char === self::START_OF_ITEM) {
+                        if ($objectDepth++ === 0) {
+                            $itemStart = $position - 1;
+                        }
+                    } elseif ($char === self::END_OF_ITEM) {
+                        if (--$objectDepth === 0) {
+                            yield json_decode(
+                                substr($buffer, $itemStart, $position - $itemStart),
+                                $this->asArray
+                            );
+
+                            break;
+                        }
+                    } elseif ($char === self::START_OF_COLLECTION) {
+                        $listDepth++;
+
+                        break;
+                    } elseif (--$listDepth <= 0) {
+                        // The root list is closed: ignore whatever follows it.
+                        return;
+                    }
                 }
             }
         }
-
-        // We ran out of buffer in the middle of an item. Retain that item from its
-        // opening brace and reset nesting so the next chunk re-parses it cleanly —
-        // otherwise the brace would be counted twice and the depth would desync,
-        // silently dropping every item after the first chunk boundary.
-        if ($itemInProgress) {
-            $keepFrom = $start;
-            $this->nestingLevel = 0;
-        }
-
-        // Keep the unparsed part for later.
-        $this->buffer = substr($this->buffer, $keepFrom);
     }
 
     public function __destruct()
