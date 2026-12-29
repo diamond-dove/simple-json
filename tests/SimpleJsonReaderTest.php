@@ -5,6 +5,7 @@ namespace DiamondDove\SimpleJson\Tests;
 use DiamondDove\SimpleJson\Reader\JsonCollectionStreamReader;
 use DiamondDove\SimpleJson\SimpleJsonReader;
 use DiamondDove\SimpleJson\SimpleJsonWriter;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 
 class SimpleJsonReaderTest extends TestCase
@@ -175,5 +176,81 @@ class SimpleJsonReaderTest extends TestCase
         $this->assertTrue(is_resource($resource));
 
         fclose($resource);
+    }
+
+    #[DataProvider('multibyteCharacters')]
+    public function testKeepsMultibyteCharactersSplitAcrossAChunkBoundary(string $character): void
+    {
+        $prefix = '[{"text":"';
+
+        // Place the character so that the boundary falls after each of its bytes.
+        for ($bytesBefore = 1; $bytesBefore < strlen($character); $bytesBefore++) {
+            $padding = str_repeat('a', JsonCollectionStreamReader::CHUNK_SIZE - strlen($prefix) - $bytesBefore);
+            $json = $prefix . $padding . $character . '"},{"text":"' . $character . '"}]';
+
+            $records = SimpleJsonReader::createFromString($json)->get()->all();
+
+            $this->assertSame(
+                [['text' => $padding . $character], ['text' => $character]],
+                $records,
+                "Boundary after byte {$bytesBefore}"
+            );
+        }
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function multibyteCharacters(): array
+    {
+        return [
+            'accent (2 bytes)' => ['á'],
+            'enye (2 bytes)' => ['ñ'],
+            'euro sign (3 bytes)' => ['€'],
+            'emoji (4 bytes)' => ['😀'],
+        ];
+    }
+
+    public function testCollectingAFileLargerThanOneChunkKeepsEveryRecord(): void
+    {
+        $expected = $this->numberedRecords(10000);
+
+        $temporaryDirectory = (new TemporaryDirectory(__DIR__ . '/temp'))->empty();
+        $path = $temporaryDirectory->path('many.json');
+        file_put_contents($path, json_encode($expected));
+
+        $records = SimpleJsonReader::create($path)->get();
+
+        $this->assertSame($expected, $records->all());
+        $this->assertSame($expected, $records->collect()->all());
+        $this->assertSame($expected, $records->chunk(300)->flatten(1)->all());
+
+        $temporaryDirectory->delete();
+    }
+
+    public function testCollectingALargeStringOrStreamKeepsEveryRecord(): void
+    {
+        $expected = $this->numberedRecords(1000);
+        $json = json_encode($expected);
+
+        $this->assertSame($expected, SimpleJsonReader::createFromString($json)->get()->all());
+
+        $resource = fopen('php://temp', 'r+b');
+        fwrite($resource, $json);
+
+        $this->assertSame($expected, SimpleJsonReader::createFromResource($resource)->get()->all());
+
+        fclose($resource);
+    }
+
+    /**
+     * @return list<array{id: int, name: string}>
+     */
+    private function numberedRecords(int $count): array
+    {
+        return array_map(
+            static fn (int $id): array => ['id' => $id, 'name' => "User {$id}"],
+            range(1, $count)
+        );
     }
 }

@@ -81,7 +81,12 @@ class JsonCollectionStreamReader
         while (!feof($this->resource)) {
             $chunk = fread($this->resource, JsonCollectionStreamReader::CHUNK_SIZE);
 
-            yield from $this->parseChunk($chunk);
+            // Re-yield instead of using "yield from": the latter keeps the keys of
+            // each parseChunk() generator, so they would restart on every chunk and
+            // collecting the records by key would overwrite earlier ones.
+            foreach ($this->parseChunk($chunk) as $item) {
+                yield $item;
+            }
         }
     }
 
@@ -103,9 +108,11 @@ class JsonCollectionStreamReader
         $inString = false;
         $escaped = false;
 
-        // We want to iterate over chars but since,
-        // we can have multibyte strings we can't access them by position alone
-        $split = mb_str_split($this->buffer);
+        // Scan bytes, not characters: a chunk may end in the middle of a multibyte
+        // character, which the mb_* functions would replace with "?". Every
+        // structural character is ASCII, and UTF-8 never uses ASCII bytes inside a
+        // multibyte sequence, so comparing single bytes is safe.
+        $split = str_split($this->buffer);
 
         foreach ($split as $position => $char) {
             // Inside a string literal nothing is structural: braces, brackets and
@@ -156,7 +163,7 @@ class JsonCollectionStreamReader
                 // Definitely end of the item
                 if ($this->nestingLevel === 0) {
                     yield json_decode(
-                        mb_substr($this->buffer, $start, $position - $start + 1),
+                        substr($this->buffer, $start, $position - $start + 1),
                         $this->asArray
                     );
 
@@ -176,7 +183,7 @@ class JsonCollectionStreamReader
         }
 
         // Keep the unparsed part for later.
-        $this->buffer = mb_substr($this->buffer, $keepFrom);
+        $this->buffer = substr($this->buffer, $keepFrom);
     }
 
     public function __destruct()

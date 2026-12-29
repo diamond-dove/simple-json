@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Issue and pull request templates.
 
 ### Fixed
+- Multibyte characters (accents, `ñ`, emojis) that fall on the boundary between two read chunks are no longer replaced with `?`.
+- Collecting records from input larger than one read chunk (`all()`, `collect()`, `chunk()`, ...) no longer loses records: every record now has a unique, sequential key.
 - The streaming parser now tracks string context, so structural characters (`{`, `}`, `[`, `]`, `"`) inside string values no longer corrupt parsing of otherwise valid JSON.
 
 ### Changed
