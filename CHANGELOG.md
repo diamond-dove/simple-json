@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `composer benchmark` measures reading and writing speed and peak memory. A GitHub Actions workflow runs it on every pull request that touches the code and compares the result with the base branch.
+
 ## [3.0.0] - 2026-12-29
 
 ### Added

@@ -400,6 +400,17 @@ programming error and throws `\InvalidArgumentException`.
 composer test       # run the test suite
 composer analyse    # run PHPStan static analysis
 composer format     # apply the code style fixes
+composer benchmark  # measure speed and peak memory with large files
+```
+
+The benchmark also runs on GitHub Actions: each run of the
+[benchmark workflow](https://github.com/diamond-dove/simple-json/actions/workflows/benchmark.yml)
+shows its table in the summary, and pull requests are compared with their base branch. To
+compare with another copy of the package on your machine, or to change the size of the files
+(in MB):
+
+```sh
+composer benchmark -- --size=100 --runs=3 --against=../simple-json-old
 ```
 
 # Changelog

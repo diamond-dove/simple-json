@@ -1,0 +1,77 @@
+name: benchmark
+
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'benchmarks/**', 'composer.json', '.github/workflows/benchmark.yml']
+  pull_request:
+    branches: [main]
+    paths: ['src/**', 'benchmarks/**', 'composer.json', '.github/workflows/benchmark.yml']
+  workflow_dispatch:
+    inputs:
+      size:
+        description: Size of the files, in MB
+        type: number
+        default: 50
+      runs:
+        description: Runs of each case
+        type: number
+        default: 5
+      against:
+        description: Tag or branch to compare with (optional), such as v3.0.0
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  AGAINST: ${{ github.event_name == 'pull_request' && github.base_ref || inputs.against }}
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    name: Speed & memory
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Checkout code to compare with
+        if: env.AGAINST != ''
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.AGAINST }}
+          path: base
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring
+          coverage: none
+
+      - name: Install dependencies
+        uses: ramsey/composer-install@v3
+
+      - name: Install dependencies of the code to compare with
+        if: env.AGAINST != ''
+        uses: ramsey/composer-install@v3
+        with:
+          working-directory: base
+
+      - name: Run benchmark
+        env:
+          SIZE: ${{ inputs.size || 50 }}
+          RUNS: ${{ inputs.runs || 5 }}
+        run: |
+          set -o pipefail
+          arguments=(--size="$SIZE" --runs="$RUNS")
+
+          if [ -n "$AGAINST" ]; then
+            arguments+=(--against=base)
+            echo "Compared with \`$AGAINST\`. Small changes are noise from the shared runner." >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          php benchmarks/run.php "${arguments[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
