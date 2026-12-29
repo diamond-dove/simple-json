@@ -23,7 +23,9 @@ class JsonDb
 
     public function from(string $file): self
     {
-        $this->file = sprintf('%s/%s.json', $this->dir, str_replace('.json', '', $file)); // Adding .json extension is no longer necessary
+        // The .json extension is optional.
+        $name = str_ends_with(strtolower($file), '.json') ? $file : "{$file}.json";
+        $this->file = "{$this->dir}/{$name}";
 
         return $this;
     }

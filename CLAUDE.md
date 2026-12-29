@@ -28,11 +28,11 @@ There are two parallel pipelines — a read path and a write path — each front
 
 **Write path** (`SimpleJsonWriter::create($path)->push($record)`):
 - `SimpleJsonWriter` → `WriterFactory::createFromFile()` → `Writer/JsonWriter` (implements `WriterInterface`) → `Writer/JsonCollectionStreamWriter`.
-- `JsonCollectionStreamWriter` opens the file in `wb` mode, writes the opening `[` in its constructor, `json_encode`s each pushed item (comma-separated), and writes the closing `]` in `close()`. **`close()` runs from `__destruct()`**, so a file is only valid JSON once the writer object is garbage-collected — there is no explicit flush/finalize call in the public API. `push()` accepts either a single record or an array of records.
+- `JsonCollectionStreamWriter` opens the file in `wb` mode, writes the opening `[` in its constructor, `json_encode`s each pushed item (comma-separated), and writes the closing `]` in `close()`. **`close()` runs from `__destruct()`**, so a file is only valid JSON once the writer object is garbage-collected — there is no explicit flush/finalize call in the public API. `push()` writes exactly one record per call; passing a list writes a nested array. A record that cannot be encoded raises `JsonEncodingException` before anything is written, so the file stays valid.
 
 **Shared helpers:**
-- `Traits/PathHandle` splits paths via `pathinfo` and **lowercases** the result (`getBaseName`, `getDirName`). Filenames are therefore case-insensitive throughout.
-- `JsonDb::from()` strips any `.json` extension and re-appends it, building `{$dir}/{$file}.json`.
+- `Traits/PathHandle` splits paths via `pathinfo` (`getBaseName`, `getDirName`), keeping the original case.
+- `JsonDb::from()` builds `{$dir}/{$file}`, appending `.json` when the name does not already end with it (in any case).
 - `ReaderInterface` exposes `select()`/`from()` (SQL-like), but the streaming reader returns whole objects — `select($column)` is stored but does not actually project columns. Filtering/selection is expected to be done on the returned `LazyCollection` (e.g. `->where(...)`, `->filter(...)`).
 
 ## Tests

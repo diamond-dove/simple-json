@@ -59,6 +59,11 @@ class SimpleJsonReaderTest extends TestCase
         $this->assertEquals($expectedFileName, $this->jsonReader->getFile());
     }
 
+    public function testGetFileKeepsTheCaseOfTheName(): void
+    {
+        $this->assertSame('emptyFile.json', (new SimpleJsonReader($this->getPath('emptyFile.json')))->getFile());
+    }
+
     public function testStreamedContentMatchesFileGetContents(): void
     {
         $path = $this->getPath('users.json');

@@ -2,6 +2,7 @@
 
 namespace DiamondDove\SimpleJson\Writer;
 
+use DiamondDove\SimpleJson\Exceptions\JsonEncodingException;
 use DiamondDove\SimpleJson\Traits\PathHandle;
 
 class JsonWriter implements WriterInterface
@@ -17,6 +18,8 @@ class JsonWriter implements WriterInterface
 
     /**
      * @param  object|array<array-key, mixed>  $record
+     *
+     * @throws JsonEncodingException when the record has no JSON representation
      */
     public function push(object|array $record): bool
     {
@@ -24,6 +27,9 @@ class JsonWriter implements WriterInterface
             $this->writer->push($record);
 
             return true;
+        } catch (JsonEncodingException $e) {
+            // Bad data, not a failed write: the caller must hear about it.
+            throw $e;
         } catch (\Throwable) {
             return false;
         }

@@ -103,16 +103,14 @@ To write a JSON file, you can use the following code:
 ```php
 use DiamondDove\SimpleJson\SimpleJsonWriter;
 
-$writer = SimpleJsonWriter::create($pathToJson)
+SimpleJsonWriter::create($pathToJson)
     ->push([
-        [
-            'first_name' => 'John',
-            'last_name' => 'Doe',
-        ],
-        [
-            'first_name' => 'Jane',
-            'last_name' => 'Doe',
-        ],
+        'first_name' => 'John',
+        'last_name' => 'Doe',
+    ])
+    ->push([
+        'first_name' => 'Jane',
+        'last_name' => 'Doe',
     ]);
 ```
 The file at pathToJson will contain:
@@ -124,20 +122,22 @@ The file at pathToJson will contain:
 ]
 ```
 
-You can also use:
+Each call to `push` writes one record. To write many records, call it once per record:
+
 ```php
-SimpleJsonWriter::create($this->pathToJson)
-                        ->push([
-                            'name'  => 'Thomas',
-                            'state' => 'Nigeria',
-                            'age'   => 22,
-                        ])
-                        ->push([
-                            'name'  => 'Luis',
-                            'state' => 'Nigeria',
-                            'age'   => 32,
-                        ]);
+$writer = SimpleJsonWriter::create($pathToJson);
+
+foreach ($users as $user) {
+    $writer->push($user);
+}
+
+// The file is complete once the writer is destroyed.
+unset($writer);
 ```
+
+If a record cannot be encoded as JSON (for example, it contains invalid UTF-8), `push`
+throws a `DiamondDove\SimpleJson\Exceptions\JsonEncodingException`. That record is not
+written, the file stays valid, and you can keep pushing other records.
 
 # In-memory JSON toolkit
 
