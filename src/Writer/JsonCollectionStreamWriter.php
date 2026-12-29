@@ -2,6 +2,8 @@
 
 namespace DiamondDove\SimpleJson\Writer;
 
+use DiamondDove\SimpleJson\Exceptions\JsonEncodingException;
+
 class JsonCollectionStreamWriter
 {
     /**
@@ -49,15 +51,24 @@ class JsonCollectionStreamWriter
      * Serialize the item and write it to the collection.
      *
      * @param  object|array<array-key, mixed>  $item
+     *
+     * @throws JsonEncodingException when the item has no JSON representation
      */
     public function push(object|array $item): void
     {
+        // Encode before writing anything, so a failure leaves the file untouched.
+        try {
+            $json = json_encode($item, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw JsonEncodingException::forRecord($e);
+        }
+
         // We don't need to separate from the previous item if there are none.
         if ($this->key !== 0) {
             fwrite($this->resource, ',');
         }
 
-        fwrite($this->resource, json_encode($item));
+        fwrite($this->resource, $json);
 
         $this->key++;
     }

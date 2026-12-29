@@ -16,6 +16,6 @@ trait PathHandle
 
     public function getPathInfo(string $path, int $flags): string
     {
-        return \strtolower(\pathinfo($path, $flags));
+        return \pathinfo($path, $flags);
     }
 }
