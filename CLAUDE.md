@@ -10,6 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```sh
 composer test                 # run the full PHPUnit suite
+composer benchmark            # speed and peak memory with large files (benchmarks/, also run by benchmark.yml in CI)
 composer test-coverage        # run with HTML coverage report into coverage/
 vendor/bin/phpunit --filter testCanGetLargeFile   # run a single test by method name
 vendor/bin/phpunit tests/SimpleJsonReaderTest.php # run one test file
