@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-29
+
+### Added
+- `SimpleJsonReader::at()` reads the records under a key, for JSON such as `{"data": [...]}`. Dots go deeper: `at('response.items')`. Without it, an object at the root is still read as a single record.
+
+### Changed
+- **Breaking:** reading throws an `InvalidJsonException` while iterating when the input is not valid JSON, is cut short, or has values other than objects in the list (such as `[1,2,3]`). Before, these gave an empty collection, `null` records or missing records, without any error. An empty file still gives an empty collection.
+
+### Upgrading from 2.x
+- If you read files that may be invalid, catch `DiamondDove\SimpleJson\Exceptions\InvalidJsonException` around the iteration.
+- If you skipped `null` records by hand, you no longer need to: a broken record stops the reading with an error.
+- Lists that mix objects with other values are no longer accepted.
+
+## [2.0.5] - 2026-12-29
+
+Includes the changes of versions 2.0.2 to 2.0.4.
+
 ### Added
 - In-memory JSON toolkit (Phase 4, optional adapters): `Json::validateSchema()` / `Json::matchesSchema()` validate a document against a JSON Schema by wrapping the **optional** `opis/json-schema` package (remote `$ref`s are not fetched — no SSRF; results expose human-readable errors), and `Json::mapTo(string $json, string $signature)` performs advanced typed mapping (`list<string>`, `int<0,100>`, shaped arrays, …) via the **optional** `cuyz/valinor` package. Both are advertised through `composer suggest` and never become hard dependencies; absence raises `MissingDependencyException`.
 - In-memory JSON toolkit (Phase 4, optional adapters): `Json::query(string $json, string $jsonPath): array` runs full JSONPath expressions (recursive descent, wildcards, slices, filters) by wrapping the **optional** `softcreatr/jsonpath` package — advertised via `composer suggest`, never a hard dependency. If the package is absent, a `MissingDependencyException` (implementing the `JsonException` marker) explains what to install; invalid expressions raise `JsonQueryException`. The toolkit core remains dependency-free.
@@ -56,7 +73,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial release.
 
-[Unreleased]: https://github.com/diamond-dove/simple-json/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/diamond-dove/simple-json/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/diamond-dove/simple-json/compare/v2.0.5...v3.0.0
+[2.0.5]: https://github.com/diamond-dove/simple-json/compare/v2.0.1...v2.0.5
 [2.0.1]: https://github.com/diamond-dove/simple-json/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/diamond-dove/simple-json/compare/v1.0.2...v2.0.0
 [1.0.2]: https://github.com/diamond-dove/simple-json/compare/v1.0.1...v1.0.2

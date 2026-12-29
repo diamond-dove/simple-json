@@ -3,7 +3,6 @@
 namespace DiamondDove\SimpleJson;
 
 use DiamondDove\SimpleJson\Traits\PathHandle;
-use Exception;
 use Illuminate\Support\LazyCollection;
 
 final class SimpleJsonDB implements ReaderInterface
@@ -12,7 +11,6 @@ final class SimpleJsonDB implements ReaderInterface
     protected JsonDb $jsonDB;
     protected string $file;
     protected string $column;
-    protected const INVALID_JSON_ERROR = 'json is invalid';
 
     public static function create(string $path): self
     {
@@ -41,19 +39,11 @@ final class SimpleJsonDB implements ReaderInterface
 
     /**
      * @return LazyCollection<int, mixed>
-     * @throws Exception
+     *
+     * @throws Exceptions\InvalidJsonException while iterating, when the JSON is not valid
      */
     public function get(): LazyCollection
     {
-        try {
-            return LazyCollection::make($this->jsonDB
-                ->from($this->file)->get());
-        } catch (Exception $e) {
-            $message = $e->getMessage();
-            if ($message !== self::INVALID_JSON_ERROR) {
-                throw new Exception($message, $e->getCode());
-            }
-        }
-        return LazyCollection::make();
+        return LazyCollection::make($this->jsonDB->from($this->file)->get());
     }
 }

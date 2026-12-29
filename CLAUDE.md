@@ -23,8 +23,9 @@ There are two parallel pipelines — a read path and a write path — each front
 
 **Read path** (`SimpleJsonReader::create($path)->get()`):
 - `SimpleJsonReader` → `ReaderFactory::createFromFile()` → `SimpleJsonDB` (implements `ReaderInterface`) → `JsonDb` → `Reader/JsonCollectionStreamReader`.
-- `JsonCollectionStreamReader` is the core. It `fread`s the file in 64 KB chunks and yields every object that is not inside another object, at any depth of nested lists. A regex takes the complete objects of a chunk in one go; a `strcspn` scanner handles everything else (list brackets, loose values, objects that continue in the next chunk) and keeps its state across chunks, so no byte of a large object is scanned twice by it. It compares bytes, not characters (structural characters are ASCII, so this is UTF-8 safe even when a chunk splits a multibyte character). Never loads the whole file into memory.
-- `SimpleJsonDB::get()` wraps the generator in `LazyCollection::make()`. It **swallows** the underlying "json is invalid" error and returns an empty collection instead of throwing; any other exception is rethrown.
+- `JsonCollectionStreamReader` is the core: it holds the grammar of a collection (list of objects, nested lists flattened, or objects in a row) and throws `InvalidJsonException` for anything else. `SimpleJsonReader::at('a.b')` makes it move to a key first. An empty input is an empty collection, not an error.
+- `Reader/JsonStreamScanner` (internal) does the low-level reading in 64 KB chunks. A regex takes the complete objects of a chunk in one go; a `strcspn` scanner handles everything else and resumes where it stopped, so a large object is never scanned from the start again. It compares bytes, not characters (structural characters are ASCII, so this is UTF-8 safe even when a chunk splits a multibyte character). Never loads the whole file into memory.
+- Errors surface while iterating the `LazyCollection`, not when calling `get()`.
 
 **Write path** (`SimpleJsonWriter::create($path)->push($record)`):
 - `SimpleJsonWriter` → `WriterFactory::createFromFile()` → `Writer/JsonWriter` (implements `WriterInterface`) → `Writer/JsonCollectionStreamWriter`.

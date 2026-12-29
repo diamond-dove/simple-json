@@ -2,22 +2,11 @@
 
 namespace DiamondDove\SimpleJson\Reader;
 
+use DiamondDove\SimpleJson\Exceptions\InvalidJsonException;
+
 class JsonCollectionStreamReader
 {
     public const CHUNK_SIZE = 65536;
-    protected const START_OF_COLLECTION = '[';
-    protected const END_OF_COLLECTION = ']';
-    protected const START_OF_ITEM = '{';
-    protected const END_OF_ITEM = '}';
-    protected const STRING_DELIMITER = '"';
-    protected const ESCAPE = '\\';
-
-    /**
-     * One complete object right at the current offset, after optional separators.
-     * Strings are skipped as a whole, and nested objects through recursion. The
-     * possessive quantifiers keep it from backtracking on an incomplete object.
-     */
-    private const COMPLETE_ITEM = '/\G[\s,]*+(\{(?:[^{}"]++|"(?:[^"\\\\]++|\\\\.)*+"|(?1))*+\})/s';
 
     /** @var resource */
     private $resource;
@@ -72,111 +61,170 @@ class JsonCollectionStreamReader
     }
 
     /**
-     * Yields every object that is not inside another object, at any depth of
-     * nested lists: [[{"a":1}],[{"a":2}]] gives two records.
+     * Yields the records of the collection, which can be:
      *
-     * Bytes are compared, not characters: every structural character is ASCII, and
-     * UTF-8 never uses ASCII bytes inside a multibyte sequence, so a chunk may end
-     * in the middle of a character.
+     * - A list of objects. Nested lists are flattened: [[{"a":1}],[{"a":2}]] gives
+     *   two records.
+     * - One object, or several in a row without commas (JSON Lines).
+     *
+     * An empty input has no records.
+     *
+     * Because the input is read little by little, the records before an error are
+     * yielded before the exception is thrown.
+     *
+     * @param  string|null  $at  Where the collection is, as object keys separated by
+     *                           dots, when it is not the whole document. What comes
+     *                           after the collection is not read.
      *
      * @return \Generator<int, mixed>
+     *
+     * @throws InvalidJsonException when the input is not a valid collection
      */
-    public function get(): \Generator
+    public function get(?string $at = null): \Generator
     {
         rewind($this->resource);
 
-        $buffer = '';
-        $position = 0;
-        $itemStart = 0;
-        $objectDepth = 0;
-        $listDepth = 0;
-        $inString = false;
+        $scanner = new JsonStreamScanner($this->resource, self::CHUNK_SIZE);
+        $count = 0;
 
-        while (!feof($this->resource)) {
-            // Drop what was already read, except for an item still in progress. The
-            // scan resumes at $position, so no byte of a large item is scanned again.
-            $keepFrom = $objectDepth > 0 ? $itemStart : $position;
-            $buffer = substr($buffer, $keepFrom) . fread($this->resource, self::CHUNK_SIZE);
-            $position -= $keepFrom;
-            $itemStart = 0;
-            $length = strlen($buffer);
-            $canMatchItems = true;
+        if ($scanner->peek() === null) {
+            return;
+        }
 
-            while ($position < $length) {
-                // Fast path: take all the complete items that follow in one go.
-                if ($canMatchItems && $objectDepth === 0 && !$inString) {
-                    $matched = preg_match_all(self::COMPLETE_ITEM, $buffer, $matches, PREG_PATTERN_ORDER, $position);
+        if ($at !== null) {
+            $this->moveTo($at, $scanner);
+        }
 
-                    // PCRE gives up on extreme nesting: scan the rest of this chunk.
-                    $canMatchItems = $matched !== false;
-
-                    if ($matched > 0) {
-                        $position += strlen(implode('', $matches[0]));
-
-                        foreach ($matches[1] as $item) {
-                            yield json_decode($item, $this->asArray);
-                        }
-                    }
+        if ($scanner->peek() === '[') {
+            foreach ($this->readList($scanner) as $json) {
+                yield $this->decode($json, ++$count);
+            }
+        } else {
+            do {
+                if ($scanner->peek() !== '{') {
+                    throw $scanner->unexpected('a list or an object');
                 }
 
-                // Slow path: anything else, such as lists, loose values and items
-                // that continue in the next chunk. Stops after each complete item.
-                while ($position < $length) {
-                    if ($inString) {
-                        $position += strcspn($buffer, self::STRING_DELIMITER . self::ESCAPE, $position);
+                yield $this->decode($scanner->takeValue(), ++$count);
+            } while ($at === null && $scanner->peek() !== null);
+        }
 
-                        if ($position >= $length) {
-                            break;
-                        }
+        if ($at === null && $scanner->peek() !== null) {
+            throw $scanner->unexpected('the end of the JSON');
+        }
+    }
 
-                        if ($buffer[$position] === self::ESCAPE) {
-                            // The escaped character is in the next chunk.
-                            if ($position + 1 >= $length) {
-                                break 2;
-                            }
+    /**
+     * Yields the JSON of each object in the list ahead and in the lists inside it.
+     *
+     * @return \Generator<int, string>
+     */
+    private function readList(JsonStreamScanner $scanner): \Generator
+    {
+        $scanner->advance();
+        $depth = 1;
+        $isEmpty = true;
 
-                            $position += 2;
-                            continue;
-                        }
+        while (true) {
+            // Fast path. The last object has no comma after it, so it is left for
+            // the code below, and so are those that continue in the next chunk.
+            foreach ($scanner->takeObjectsBeforeCommas() as $json) {
+                $isEmpty = false;
 
-                        $inString = false;
-                        $position++;
-                        continue;
-                    }
+                yield $json;
+            }
 
-                    $position += strcspn($buffer, $objectDepth > 0 ? '"{}' : '"{[]', $position);
+            $char = $scanner->peek();
 
-                    if ($position >= $length) {
-                        break;
-                    }
+            if ($char === '[') {
+                $scanner->advance();
+                $depth++;
+                $isEmpty = true;
 
-                    $char = $buffer[$position++];
+                continue;
+            }
 
-                    if ($char === self::STRING_DELIMITER) {
-                        $inString = true;
-                    } elseif ($char === self::START_OF_ITEM) {
-                        if ($objectDepth++ === 0) {
-                            $itemStart = $position - 1;
-                        }
-                    } elseif ($char === self::END_OF_ITEM) {
-                        if (--$objectDepth === 0) {
-                            yield json_decode(
-                                substr($buffer, $itemStart, $position - $itemStart),
-                                $this->asArray
-                            );
+            if ($char === '{') {
+                yield $scanner->takeValue();
+            } elseif ($char !== ']' || !$isEmpty) {
+                throw $scanner->unexpected('an object');
+            }
 
-                            break;
-                        }
-                    } elseif ($char === self::START_OF_COLLECTION) {
-                        $listDepth++;
+            while ($scanner->peek() === ']') {
+                $scanner->advance();
 
-                        break;
-                    } elseif (--$listDepth <= 0) {
-                        // The root list is closed: ignore whatever follows it.
-                        return;
-                    }
+                if (--$depth === 0) {
+                    return;
                 }
             }
+
+            if ($scanner->peek() !== ',') {
+                throw $scanner->unexpected('"," or "]"');
+            }
+
+            $scanner->advance();
+            $isEmpty = false;
+        }
+    }
+
+    /**
+     * Moves the scanner to the value under the given keys.
+     */
+    private function moveTo(string $path, JsonStreamScanner $scanner): void
+    {
+        foreach (explode('.', $path) as $key) {
+            if ($scanner->peek() !== '{') {
+                throw $scanner->unexpected("an object with the key \"{$key}\"");
+            }
+
+            $scanner->advance();
+
+            if ($scanner->peek() === '}') {
+                throw InvalidJsonException::missingKey($key, $path);
+            }
+
+            while (true) {
+                if ($scanner->peek() !== '"') {
+                    throw $scanner->unexpected('a key');
+                }
+
+                $current = json_decode($scanner->takeValue());
+
+                if ($scanner->peek() !== ':') {
+                    throw $scanner->unexpected('":"');
+                }
+
+                $scanner->advance();
+
+                if ($scanner->peek() === null) {
+                    throw $scanner->unexpected('a value');
+                }
+
+                if ($current === $key) {
+                    break;
+                }
+
+                $scanner->skipValue();
+
+                if ($scanner->peek() === '}') {
+                    throw InvalidJsonException::missingKey($key, $path);
+                }
+
+                if ($scanner->peek() !== ',') {
+                    throw $scanner->unexpected('"," or "}"');
+                }
+
+                $scanner->advance();
+            }
+        }
+    }
+
+    private function decode(string $json, int $number): mixed
+    {
+        try {
+            return json_decode($json, $this->asArray, flags: JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw InvalidJsonException::invalidRecord($number, $e);
         }
     }
 

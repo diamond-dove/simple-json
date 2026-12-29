@@ -97,6 +97,38 @@ SimpleJsonReader::createFromResource($stream)->get()->each(/* ... */);
 fclose($stream);
 ```
 
+### Reading records under a key
+APIs often wrap the records in an object, such as `{"data": [...], "total": 2}`. Use `at` to
+say where they are. Separate the keys with dots to go deeper:
+
+```php
+SimpleJsonReader::create($pathToJson)->at('data')->get();
+
+SimpleJsonReader::create($pathToJson)->at('response.items')->get();
+```
+
+The rest of the document is skipped without loading it into memory. What comes after the
+records is not read. Without `at`, an object at the root is read as a single record.
+
+### Invalid files
+The reader throws a `DiamondDove\SimpleJson\Exceptions\InvalidJsonException` when the file is
+not valid JSON, is cut short, contains anything other than objects in the list (such as
+`[1, 2, 3]`), or does not have the key given to `at`. An empty file has no records and is not
+an error.
+
+The file is read while you iterate, so that is when the exception is thrown, and you may have
+already processed the records before the error:
+
+```php
+use DiamondDove\SimpleJson\Exceptions\InvalidJsonException;
+
+try {
+    SimpleJsonReader::create($pathToJson)->get()->each(/* ... */);
+} catch (InvalidJsonException $e) {
+    // Invalid JSON in record 1520: Syntax error
+}
+```
+
 ## Writing files
 To write a JSON file, you can use the following code:
 

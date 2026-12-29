@@ -11,8 +11,10 @@ final class SimpleJsonReader
 {
     use PathHandle;
 
-    /** @var Closure(): LazyCollection<int, mixed> */
+    /** @var Closure(?string): LazyCollection<int, mixed> */
     protected Closure $source;
+
+    protected ?string $at = null;
 
     protected string $file;
 
@@ -32,9 +34,9 @@ final class SimpleJsonReader
         // A fresh reader per get() keeps the collection re-iterable and closes
         // the file handle as soon as iteration is done. LazyCollection requires a
         // generator *function*, not a bare generator, hence the inner closure.
-        $this->source = fn (): LazyCollection => LazyCollection::make(
-            static function () use ($path) {
-                yield from (new JsonCollectionStreamReader($path, asArray: true))->get();
+        $this->source = fn (?string $at): LazyCollection => LazyCollection::make(
+            static function () use ($path, $at) {
+                yield from (new JsonCollectionStreamReader($path, asArray: true))->get($at);
             }
         );
     }
@@ -70,11 +72,27 @@ final class SimpleJsonReader
     }
 
     /**
+     * Read the records under a key instead of the whole document, for JSON such as
+     * {"data": [...]}. Separate the keys with dots to go deeper: "response.items".
+     */
+    public function at(string $path): self
+    {
+        $reader = clone $this;
+        $reader->at = $path;
+
+        return $reader;
+    }
+
+    /**
+     * The input is read while iterating, so that is when errors are thrown.
+     *
      * @return LazyCollection<int, mixed>
+     *
+     * @throws Exceptions\InvalidJsonException while iterating, when the JSON is not valid
      */
     public function get(): LazyCollection
     {
-        return ($this->source)();
+        return ($this->source)($this->at);
     }
 
     private static function fromStreamReader(JsonCollectionStreamReader $reader, string $file): self
@@ -83,9 +101,9 @@ final class SimpleJsonReader
         $instance->file = $file;
         // Hold the reader in the closure so the underlying stream lives as long
         // as this SimpleJsonReader does; get() rewinds it, so it stays re-iterable.
-        $instance->source = fn (): LazyCollection => LazyCollection::make(
-            static function () use ($reader) {
-                yield from $reader->get();
+        $instance->source = fn (?string $at): LazyCollection => LazyCollection::make(
+            static function () use ($reader, $at) {
+                yield from $reader->get($at);
             }
         );
 
