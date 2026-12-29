@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Issue and pull request templates.
 
 ### Fixed
+- The reader returns the records of every nested list. `[[{"a":1}],[{"a":2}]]`, which is what two `push()` calls with lists produce, used to give only the first record.
+- Reading time no longer grows with the square of the record size: large records are not scanned again on every chunk.
 - `SimpleJsonWriter::push()` throws a `JsonEncodingException` when a record cannot be encoded (e.g. invalid UTF-8) instead of silently leaving a broken file. The record is skipped, and the file stays valid.
 - `SimpleJsonDB` keeps the case of the path, so it can open files and folders with uppercase letters on case-sensitive filesystems. `SimpleJsonReader::getFile()` and `SimpleJsonWriter::$file` now return the file name with its original case.
 - The first writing example in the README produced a nested array (`[[...]]`).
@@ -27,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The streaming parser now tracks string context, so structural characters (`{`, `}`, `[`, `]`, `"`) inside string values no longer corrupt parsing of otherwise valid JSON.
 
 ### Changed
+- The reader is several times faster on large files, with the same API. It now reads 64 KB at a time instead of 8 KB.
 - Dropped the unused `jajo/jsondb` dependency and moved `spatie/temporary-directory` to `require-dev`.
 - Widened `illuminate/support` support to `^12.0 || ^13.0`.
 - Added explicit type declarations throughout the source for full PHPStan compliance.
